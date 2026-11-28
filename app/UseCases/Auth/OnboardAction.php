@@ -43,8 +43,13 @@ final class OnboardAction
     public function __invoke(Invitation $invitation, array $validated): User
     {
         $user = DB::transaction(function () use ($invitation, $validated) {
-            $invitation->refresh();
-            $user = $invitation->user;
+            // 同じ招待への同時送信を直列化し、ロック取得後の最新状態で検証する。
+            $invitation = Invitation::query()->lockForUpdate()->find($invitation->getKey());
+            if ($invitation === null) {
+                throw new InvalidInvitationTokenException;
+            }
+
+            $user = $invitation->user()->lockForUpdate()->first();
 
             if (
                 $user === null
@@ -64,6 +69,7 @@ final class OnboardAction
             $now = now();
 
             $attrs = [
+                'status' => UserStatus::InProgress,
                 'name' => $validated['name'],
                 'bio' => $validated['bio'] ?? null,
                 'password' => Hash::make($validated['password']),
@@ -100,6 +106,11 @@ final class OnboardAction
                     reason: 'オンボーディング初期付与',
                 );
             }
+
+            $invitation->forceFill([
+                'status' => InvitationStatus::Accepted,
+                'accepted_at' => $now,
+            ])->save();
 
             return $user->refresh();
         });
