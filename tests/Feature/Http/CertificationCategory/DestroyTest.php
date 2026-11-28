@@ -22,8 +22,16 @@ class DestroyTest extends TestCase
         $response = $this->actingAs($admin)->delete(route('admin.certification-categories.destroy', $category));
 
         $response->assertRedirect(route('admin.certification-categories.index'));
-        $response->assertSessionHas('success');
+        $response->assertSessionHas('success', '分類を削除しました。');
         $this->assertDatabaseMissing('certification_categories', ['id' => $category->id]);
+
+        $this->get(route('admin.certification-categories.index'))
+            ->assertOk()
+            ->assertSee('分類を削除しました。');
+
+        $this->get(route('admin.certification-categories.index'))
+            ->assertOk()
+            ->assertDontSee('分類を削除しました。');
     }
 
     public function test_cannot_delete_category_in_use(): void
@@ -35,6 +43,7 @@ class DestroyTest extends TestCase
         $response = $this->actingAs($admin)->deleteJson(route('admin.certification-categories.destroy', $category));
 
         $response->assertStatus(409);
+        $response->assertSessionMissing('success');
         $this->assertDatabaseHas('certification_categories', ['id' => $category->id]);
     }
 }
