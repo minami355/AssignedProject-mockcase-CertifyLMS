@@ -94,6 +94,32 @@ class OnboardActionTest extends TestCase
         $this->assertNotNull($invitation->accepted_at);
     }
 
+    public function test_consumed_invitation_is_rejected_even_if_user_is_invited_again(): void
+    {
+        [$invitation, $user] = $this->setupInvitedUser();
+        $action = app(OnboardAction::class);
+        $action($invitation, ['name' => '初回登録', 'password' => 'original-password']);
+        $user->refresh();
+        $passwordHash = $user->password;
+
+        // ユーザー状態だけに依存せず、招待自体が消費されていることを検証する。
+        $user->update(['status' => UserStatus::Invited]);
+        Auth::logout();
+
+        try {
+            $action($invitation, ['name' => '上書き登録', 'password' => 'replacement-password']);
+            $this->fail('使用済み招待を再利用できてはならない');
+        } catch (InvalidInvitationTokenException) {
+            $user->refresh();
+            $this->assertSame('初回登録', $user->name);
+            $this->assertSame($passwordHash, $user->password);
+            $this->assertSame(InvitationStatus::Accepted, $invitation->fresh()->status);
+            $this->assertSame(1, $user->statusLogs()->count());
+            $this->assertSame(1, $user->meetingQuotaTransactions()->count());
+            $this->assertFalse(Auth::check());
+        }
+    }
+
     public function test_sets_plan_started_at_and_expires_at_from_plan_duration(): void
     {
         $plan = $this->plan(durationDays: 180);

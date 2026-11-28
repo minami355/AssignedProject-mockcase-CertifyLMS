@@ -13,7 +13,9 @@ use App\Models\Plan;
 use App\Models\User;
 use App\Services\InvitationTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\URL;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -206,6 +208,49 @@ class OnboardingTest extends TestCase
         ]);
     }
 
+    #[DataProvider('invitedRoles')]
+    public function test_completed_invitation_cannot_be_opened_or_submitted_again(UserRole $role): void
+    {
+        $invitation = $this->freshInvitation(role: $role);
+        $showUrl = $this->signedShowUrl($invitation);
+        $postUrl = $this->postUrl($invitation);
+        $payload = [
+            'name' => '初回登録',
+            'bio' => '初回の自己紹介',
+            'password' => 'original-password',
+            'password_confirmation' => 'original-password',
+            'meeting_url' => 'https://example.test/meeting',
+        ];
+
+        $this->post($postUrl, $payload)->assertRedirect(route('dashboard.index'));
+        $invitation->refresh();
+        $user = $invitation->user->fresh();
+        $passwordHash = $user->password;
+        $acceptedAt = $invitation->accepted_at->toDateTimeString();
+        $this->assertSame(InvitationStatus::Accepted, $invitation->status);
+        $this->assertSame(UserStatus::InProgress, $user->status);
+
+        Auth::logout();
+        $this->get($showUrl)->assertViewIs('auth.invitation-invalid');
+        $this->post($postUrl, array_merge($payload, [
+            'name' => '上書き登録',
+            'password' => 'replacement-password',
+            'password_confirmation' => 'replacement-password',
+        ]))->assertStatus(410);
+
+        $user->refresh();
+        $this->assertSame('初回登録', $user->name);
+        $this->assertSame($passwordHash, $user->password);
+        $this->assertSame($acceptedAt, $invitation->fresh()->accepted_at->toDateTimeString());
+        $this->assertSame(1, $user->statusLogs()->count());
+        $this->assertGuest();
+    }
+
+    public static function invitedRoles(): array
+    {
+        return ['student' => [UserRole::Student], 'coach' => [UserRole::Coach]];
+    }
+
     public function test_store_does_not_create_new_user_row(): void
     {
         $invitation = $this->freshInvitation();
@@ -249,6 +294,8 @@ class OnboardingTest extends TestCase
         ]);
 
         $response->assertSessionHasErrors('password');
+        $this->assertSame(InvitationStatus::Pending, $invitation->fresh()->status);
+        $this->assertNull($invitation->fresh()->accepted_at);
         $this->assertDatabaseHas('users', [
             'id' => $invitation->user_id,
             'status' => UserStatus::Invited->value,
