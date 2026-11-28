@@ -8,6 +8,7 @@ use App\Models\Certification;
 use App\Models\Enrollment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -18,13 +19,16 @@ class UpdateExamDateTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_student_can_set_own_exam_date(): void
+    #[DataProvider('examDateChanges')]
+    public function test_student_can_set_own_exam_date(?int $previousDays, ?int $updatedDays): void
     {
         // Arrange
         $student = User::factory()->student()->inProgress()->create();
         $cert = Certification::factory()->published()->create();
-        $enrollment = Enrollment::factory()->for($student)->for($cert)->learning()->create(['exam_date' => null]);
-        $examDate = now()->addDays(30)->toDateString();
+        $enrollment = Enrollment::factory()->for($student)->for($cert)->learning()->create([
+            'exam_date' => $previousDays === null ? null : now()->addDays($previousDays)->toDateString(),
+        ]);
+        $examDate = $updatedDays === null ? null : now()->addDays($updatedDays)->toDateString();
 
         // Act
         $response = $this->actingAs($student)
@@ -33,11 +37,25 @@ class UpdateExamDateTest extends TestCase
 
         // Assert
         $response->assertRedirect(route('enrollments.show', $enrollment));
-        $response->assertSessionHas('success');
+        $response->assertSessionHas('success', '目標受験日を更新しました。');
         $this->assertDatabaseHas('enrollments', [
             'id' => $enrollment->id,
             'exam_date' => $examDate,
         ]);
+
+        $this->get(route('enrollments.show', $enrollment))
+            ->assertOk()
+            ->assertSee($examDate ?? '未設定')
+            ->assertSee('目標受験日を更新しました。');
+    }
+
+    public static function examDateChanges(): array
+    {
+        return [
+            'set' => [null, 30],
+            'update' => [30, 60],
+            'clear' => [30, null],
+        ];
     }
 
     public function test_other_student_cannot_update_exam_date(): void
