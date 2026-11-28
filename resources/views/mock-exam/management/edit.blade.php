@@ -59,9 +59,13 @@
                     name="passing_score"
                     label="合格点 (%)"
                     type="number"
+                    min="1"
+                    max="100"
+                    step="1"
                     :value="old('passing_score', $mockExam->passing_score)"
                     :error="$errors->first('passing_score')"
                     :required="true"
+                    hint="1〜100 の整数。得点率がこの値以上で合格"
                 />
             </div>
 

@@ -9,6 +9,7 @@ use App\Models\MockExam;
 use App\Models\MockExamSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class CrudTest extends TestCase
@@ -102,6 +103,72 @@ class CrudTest extends TestCase
         $this->assertSame('改題後', $mockExam->title);
         $this->assertSame(80, $mockExam->passing_score);
         $this->assertSame($originalCertId, $mockExam->certification_id);
+    }
+
+    #[DataProvider('invalidPassingScores')]
+    public function test_invalid_passing_score_cannot_be_created_or_updated(mixed $passingScore): void
+    {
+        $admin = User::factory()->admin()->create();
+        $certification = Certification::factory()->published()->create();
+        $mockExam = MockExam::factory()->for($certification)->create(['passing_score' => 60]);
+        $payload = [
+            'certification_id' => $certification->id,
+            'title' => 'Invalid passing score',
+            'order' => 0,
+            'passing_score' => $passingScore,
+        ];
+
+        $this->actingAs($admin)
+            ->postJson(route('admin.mock-exams.store'), $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('passing_score');
+        $this->assertDatabaseCount('mock_exams', 1);
+
+        $this->putJson(route('admin.mock-exams.update', $mockExam), $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('passing_score');
+        $this->assertSame(60, $mockExam->fresh()->passing_score);
+    }
+
+    public static function invalidPassingScores(): array
+    {
+        return [
+            'negative' => [-1],
+            'zero' => [0],
+            'above maximum' => [101],
+            'reported value' => [150],
+            'fraction' => [60.5],
+            'non-numeric' => ['abc'],
+            'missing' => [null],
+        ];
+    }
+
+    #[DataProvider('validPassingScores')]
+    public function test_passing_score_boundaries_can_be_created_and_updated(int $passingScore): void
+    {
+        $admin = User::factory()->admin()->create();
+        $certification = Certification::factory()->published()->create();
+        $payload = [
+            'certification_id' => $certification->id,
+            'title' => 'Boundary passing score',
+            'order' => 0,
+            'passing_score' => $passingScore,
+        ];
+
+        $this->actingAs($admin)->post(route('admin.mock-exams.store'), $payload)
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $mockExam = MockExam::firstOrFail();
+        $this->assertSame($passingScore, $mockExam->passing_score);
+
+        $mockExam->update(['passing_score' => 60]);
+        $this->put(route('admin.mock-exams.update', $mockExam), $payload)
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($passingScore, $mockExam->fresh()->passing_score);
+    }
+
+    public static function validPassingScores(): array
+    {
+        return ['minimum' => [1], 'maximum' => [100]];
     }
 
     public function test_destroy_rejects_published_mock_exam(): void
