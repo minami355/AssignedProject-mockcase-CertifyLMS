@@ -99,6 +99,31 @@ class GradeActionTest extends TestCase
         $this->assertEquals(50.00, (float) $session->score_percentage);
     }
 
+    public function test_perfect_score_passes_when_passing_score_is_100(): void
+    {
+        $mockExam = MockExam::factory()->published()->passingScore(100)->create();
+        $question = MockExamQuestion::factory()->forMockExam($mockExam)->withOptions(4, 0)->create();
+        $session = MockExamSession::factory()->forMockExam($mockExam)->inProgress()->create([
+            'generated_question_ids' => [$question->id],
+            'total_questions' => 1,
+            'passing_score_snapshot' => 100,
+        ]);
+        $option = $question->options->firstWhere('is_correct', true);
+        MockExamAnswer::factory()->create([
+            'mock_exam_session_id' => $session->id,
+            'mock_exam_question_id' => $question->id,
+            'selected_option_id' => $option->id,
+            'selected_option_body' => $option->body,
+            'answered_at' => now(),
+        ]);
+
+        app(GradeAction::class)($session);
+
+        $session->refresh();
+        $this->assertEquals(100.00, (float) $session->score_percentage);
+        $this->assertTrue($session->pass);
+    }
+
     public function test_unanswered_questions_count_as_incorrect(): void
     {
         $mockExam = MockExam::factory()->published()->passingScore(50)->create();
@@ -133,6 +158,7 @@ class GradeActionTest extends TestCase
         $session->refresh();
         $this->assertSame(1, $session->total_correct);
         // 1/3 = 33.33% — 50% 未満で不合格
+        $this->assertEquals(33.33, (float) $session->score_percentage);
         $this->assertFalse($session->pass);
     }
 }
