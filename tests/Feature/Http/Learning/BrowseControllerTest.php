@@ -14,6 +14,7 @@ use App\Models\Part;
 use App\Models\Section;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -190,6 +191,55 @@ class BrowseControllerTest extends TestCase
         $this->actingAs($student)
             ->get(route('learning.sections.show', $section))
             ->assertNotFound();
+    }
+
+    #[DataProvider('materialEnrollmentCases')]
+    public function test_direct_material_urls_require_own_active_enrollment(
+        ?EnrollmentStatus $status,
+        bool $deleted,
+        int $expectedStatus,
+    ): void {
+        // 別の受講生の登録では閲覧できない。本人は別資格のみ受講中の状態から検証する。
+        [, $certification, $section] = $this->buildSectionFor(EnrollmentStatus::Learning);
+        $student = User::factory()->student()->inProgress()->create();
+        $otherEnrollment = Enrollment::factory()->for($student)->learning()->create();
+        $openSession = LearningSession::factory()->forUser($student)->forEnrollment($otherEnrollment)->open()->create();
+
+        if ($status !== null) {
+            $enrollment = Enrollment::factory()->for($student)->for($certification)
+                ->state(['status' => $status->value])->create();
+            if ($deleted) {
+                $enrollment->delete();
+            }
+        }
+
+        $chapter = $section->chapter;
+        $part = $chapter->part;
+        $this->actingAs($student);
+        $this->get(route('learning.parts.show', $part))->assertStatus($expectedStatus);
+        $this->get(route('learning.chapters.show', $chapter))->assertStatus($expectedStatus);
+        $response = $this->get(route('learning.sections.show', $section))->assertStatus($expectedStatus);
+
+        if ($expectedStatus === 403) {
+            $response->assertDontSee($section->body);
+            $this->assertDatabaseMissing('learning_sessions', [
+                'user_id' => $student->id,
+                'section_id' => $section->id,
+            ]);
+            $this->assertNull($openSession->fresh()->ended_at);
+            $this->assertFalse($openSession->fresh()->auto_closed);
+        }
+    }
+
+    public static function materialEnrollmentCases(): array
+    {
+        return [
+            'other certification and other student only' => [null, false, 403],
+            'failed' => [EnrollmentStatus::Failed, false, 403],
+            'deleted' => [EnrollmentStatus::Learning, true, 403],
+            'learning' => [EnrollmentStatus::Learning, false, 200],
+            'passed' => [EnrollmentStatus::Passed, false, 200],
+        ];
     }
 
     /**
