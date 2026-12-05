@@ -10,6 +10,7 @@ use App\Models\CertificationCoachAssignment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class IndexTest extends TestCase
@@ -72,19 +73,46 @@ class IndexTest extends TestCase
         $response->assertDontSee('PMP Certification');
     }
 
-    public function test_status_filter_returns_only_matching_status(): void
+    #[DataProvider('statusFilters')]
+    public function test_status_filter_returns_only_matching_status(?string $status): void
     {
         $admin = User::factory()->admin()->create();
         Certification::factory()->draft()->create(['name' => 'Draft One']);
         Certification::factory()->published()->create(['name' => 'Published One']);
         Certification::factory()->archived()->create(['name' => 'Archived One']);
 
-        $response = $this->actingAs($admin)->get(route('admin.certifications.index', ['status' => 'published']));
+        $response = $this->actingAs($admin)->get(route('admin.certifications.index', ['status' => $status]));
 
         $response->assertOk();
-        $response->assertSee('Published One');
-        $response->assertDontSee('Draft One');
-        $response->assertDontSee('Archived One');
+        $response->assertViewHas('status', $status ?? '');
+        $expectedNames = match ($status) {
+            'draft' => ['Draft One'],
+            'published' => ['Published One'],
+            'archived' => ['Archived One'],
+            default => ['Draft One', 'Published One', 'Archived One'],
+        };
+        $certifications = $response->viewData('certifications');
+        $this->assertEqualsCanonicalizing($expectedNames, $certifications->pluck('name')->all());
+        $this->assertSame(count($expectedNames), $certifications->total());
+
+        foreach (['Draft One', 'Published One', 'Archived One'] as $name) {
+            if (in_array($name, $expectedNames, true)) {
+                $response->assertSee($name);
+            } else {
+                $response->assertDontSee($name);
+            }
+        }
+    }
+
+    public static function statusFilters(): array
+    {
+        return [
+            'published' => ['published'],
+            'draft' => ['draft'],
+            'archived' => ['archived'],
+            'unspecified' => [null],
+            'empty' => [''],
+        ];
     }
 
     public function test_category_filter(): void
