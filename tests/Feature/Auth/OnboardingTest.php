@@ -8,12 +8,15 @@ use App\Enums\InvitationStatus;
 use App\Enums\MeetingQuotaTransactionType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use App\Models\Certification;
+use App\Models\Enrollment;
 use App\Models\Invitation;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\InvitationTokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\URL;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -204,6 +207,51 @@ class OnboardingTest extends TestCase
             'id' => $invitation->id,
             'status' => InvitationStatus::Accepted->value,
         ]);
+    }
+
+    #[DataProvider('onboardingRoles')]
+    public function test_user_can_log_out_and_log_back_in_after_onboarding(UserRole $role): void
+    {
+        $invitation = $this->freshInvitation(role: $role);
+        $email = $invitation->user->email;
+
+        $this->post($this->postUrl($invitation), [
+            'name' => '初回登録ユーザー',
+            'password' => 'onboarding-password',
+            'password_confirmation' => 'onboarding-password',
+            'meeting_url' => 'https://example.test/meeting',
+        ])->assertRedirect(route('dashboard.index'));
+
+        $user = $invitation->user->fresh();
+        $this->assertSame(UserStatus::InProgress, $user->status);
+        $this->assertAuthenticatedAs($user);
+        $this->assertDatabaseHas('user_status_logs', [
+            'user_id' => $user->id,
+            'from_status' => UserStatus::Invited->value,
+            'to_status' => UserStatus::InProgress->value,
+        ]);
+
+        $this->post('/logout')->assertRedirect('/');
+        $this->assertGuest();
+
+        $this->post('/login', [
+            'email' => $email,
+            'password' => 'onboarding-password',
+        ])->assertRedirect(config('fortify.home'))->assertSessionHasNoErrors();
+        $this->assertAuthenticatedAs($user);
+
+        if ($role === UserRole::Student) {
+            $certification = Certification::factory()->published()->create();
+            $enrollment = Enrollment::factory()->for($user)->for($certification)->learning()->create();
+            $this->get(route('learning.enrollments.show', $enrollment))->assertOk();
+        } else {
+            $this->get(route('coach.meetings.index'))->assertOk();
+        }
+    }
+
+    public static function onboardingRoles(): array
+    {
+        return ['student' => [UserRole::Student], 'coach' => [UserRole::Coach]];
     }
 
     public function test_store_does_not_create_new_user_row(): void
