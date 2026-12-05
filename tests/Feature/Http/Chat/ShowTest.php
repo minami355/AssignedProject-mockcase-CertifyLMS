@@ -85,6 +85,7 @@ class ShowTest extends TestCase
         ]);
         ChatMessage::factory()->create(['chat_room_id' => $roomOther->id, 'sender_user_id' => $coach->id]);
         ChatMessage::factory()->create(['chat_room_id' => $roomOther->id, 'sender_user_id' => $coach->id]);
+        ChatMessage::factory()->create(['chat_room_id' => $roomOther->id, 'sender_user_id' => $student->id]);
 
         $response = $this->actingAs($student)->get(route('chat.show', $roomCurrent));
 

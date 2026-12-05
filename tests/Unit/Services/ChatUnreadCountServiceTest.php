@@ -11,11 +11,62 @@ use App\Models\Enrollment;
 use App\Models\User;
 use App\Services\ChatUnreadCountService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ChatUnreadCountServiceTest extends TestCase
 {
     use RefreshDatabase;
+
+    public static function unreadViewers(): array
+    {
+        return [
+            'student with read timestamp' => ['student', false],
+            'student without read timestamp' => ['student', true],
+            'coach with read timestamp' => ['coach', false],
+            'coach without read timestamp' => ['coach', true],
+        ];
+    }
+
+    #[DataProvider('unreadViewers')]
+    public function test_all_counts_exclude_own_messages_and_respect_read_timestamp(string $role, bool $neverRead): void
+    {
+        $viewer = User::factory()->{$role}()->inProgress()->create();
+        $sender = User::factory()->inProgress()->create();
+        $readAt = now()->subHour()->startOfSecond();
+        $room = ChatRoom::factory()->for(Enrollment::factory())->create();
+        $ownOnlyRoom = ChatRoom::factory()->for(Enrollment::factory())->create();
+        foreach ([$room, $ownOnlyRoom] as $memberRoom) {
+            ChatMember::factory()->create([
+                'chat_room_id' => $memberRoom->id,
+                'user_id' => $viewer->id,
+                'last_read_at' => $neverRead ? null : $readAt,
+            ]);
+            ChatMessage::factory()->create([
+                'chat_room_id' => $memberRoom->id,
+                'sender_user_id' => $viewer->id,
+                'created_at' => $readAt->copy()->addMinute(),
+            ]);
+        }
+
+        $service = app(ChatUnreadCountService::class);
+        $this->assertSame(0, $service->messageCountInRoom($room, $viewer));
+        $this->assertSame([$room->id => 0, $ownOnlyRoom->id => 0], $service->messageCountsByRoomForUser([$room, $ownOnlyRoom], $viewer));
+        $this->assertSame(0, $service->roomCountForUser($viewer));
+
+        foreach ([$readAt->copy()->subMinute(), $readAt, $readAt->copy()->addMinute(), $readAt->copy()->addMinutes(2)] as $sentAt) {
+            ChatMessage::factory()->create([
+                'chat_room_id' => $room->id,
+                'sender_user_id' => $sender->id,
+                'created_at' => $sentAt,
+            ]);
+        }
+
+        $expectedCount = $neverRead ? 4 : 2;
+        $this->assertSame($expectedCount, $service->messageCountInRoom($room, $viewer));
+        $this->assertSame([$room->id => $expectedCount, $ownOnlyRoom->id => 0], $service->messageCountsByRoomForUser([$room, $ownOnlyRoom], $viewer));
+        $this->assertSame(1, $service->roomCountForUser($viewer));
+    }
 
     public function test_message_count_in_room_excludes_own_and_pre_read(): void
     {
