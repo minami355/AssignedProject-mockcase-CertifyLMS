@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Tests\Feature\Middleware;
 
 use App\Http\Middleware\EnsureActiveLearning;
+use App\Models\Enrollment;
+use App\Models\Meeting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -90,5 +93,56 @@ class EnsureActiveLearningTest extends TestCase
     {
         $this->get('/__test/ensure-active-learning')
             ->assertRedirect('/login');
+    }
+
+    public static function planPages(): array
+    {
+        return [
+            'certification catalog' => ['certifications.index', false],
+            'content search' => ['contents.search', false],
+            'learning entry' => ['learning.index', false],
+            'learning enrollment' => ['learning.enrollments.show', true],
+            'question drill' => ['quiz.drills.index', true],
+            'quiz history' => ['quiz.history.index', true],
+            'quiz stats' => ['quiz.stats.index', true],
+            'mock exam catalog' => ['mock-exam.catalog.index', true],
+            'mock exam sessions' => ['mock-exam-sessions.index', false],
+            'meeting list' => ['meetings.index', false],
+            'meeting booking' => ['meetings.create', true],
+            'chat' => ['chat.index', false],
+            'meeting quota' => ['meeting-quota.history', false],
+        ];
+    }
+
+    #[DataProvider('planPages')]
+    public function test_graduated_student_cannot_open_plan_pages(string $route, bool $needsEnrollment): void
+    {
+        $student = User::factory()->student()->graduated()->create();
+        $enrollment = Enrollment::factory()->for($student)->learning()->create();
+        $params = $needsEnrollment ? ['enrollment' => $enrollment] : [];
+
+        $this->actingAs($student)->get(route($route, $params))->assertForbidden();
+    }
+
+    public function test_graduated_student_cannot_view_or_cancel_meeting(): void
+    {
+        $student = User::factory()->student()->graduated()->create();
+        $enrollment = Enrollment::factory()->for($student)->learning()->create();
+        $meeting = Meeting::factory()->forStudent($student)->for($enrollment)->reserved()->create();
+
+        $this->actingAs($student)->get(route('meetings.show', $meeting))->assertForbidden();
+        $this->actingAs($student)->post(route('meetings.cancel', $meeting))->assertForbidden();
+        $this->assertNull($meeting->fresh()->canceled_at);
+    }
+
+    public function test_graduated_student_can_still_view_dashboard_and_enrollments(): void
+    {
+        $student = User::factory()->student()->graduated()->create();
+        $enrollment = Enrollment::factory()->for($student)->passed()->create();
+
+        $this->actingAs($student)->get(route('dashboard.index'))
+            ->assertOk()->assertViewIs('dashboard.graduated');
+        $this->actingAs($student)->get(route('enrollments.index'))->assertOk();
+        $this->actingAs($student)->get(route('enrollments.show', $enrollment))->assertOk();
     }
 }
